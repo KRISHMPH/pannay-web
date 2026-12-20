@@ -11,9 +11,14 @@ export default function Navbar() {
   return (
     <header className="sticky top-0 z-50 border-b border-border bg-bg/90 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4">
-        <Link href="/">
-          <Logo />
-        </Link>
+<Link href="/" className="flex items-center">
+  <img
+    src="/pannay-primary-logo.svg"
+    alt="Pannay.in"
+    className="h-9 w-auto object-contain"
+  />
+</Link>
+
 
         {/* Desktop Nav */}
         <nav className="hidden items-center gap-6 text-sm font-medium text-slate-300 md:flex">
