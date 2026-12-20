@@ -1,75 +1,233 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useState, useEffect, Suspense } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { supabase } from "@/lib/supabase";
-import Logo from "@/components/Logo";
 
-export default function LoginPage() {
+function AuthForm() {
   const router = useRouter();
-  const [isSignup, setIsSignup] = useState(false);
+  const searchParams = useSearchParams();
+
+  const [isLogin, setIsLogin] = useState(false);
+  const [name, setName] = useState("");
+  const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [referralCode, setReferralCode] = useState("");
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  // URL se ?ref=CODE auto-fill karo
+  useEffect(() => {
+    const ref = searchParams.get("ref");
+    if (ref) setReferralCode(ref.trim());
+  }, [searchParams]);
+
+  const handleGoogleSignIn = async () => {
+    setError(null);
     setLoading(true);
-    setMessage(null);
-
-    if (isSignup) {
-      const { error } = await supabase.auth.signUp({ email, password });
-      if (error) {
-        setMessage({ type: "error", text: error.message });
-      } else {
-        setMessage({
-          type: "success",
-          text: "Account created! Apna email check karo verification link ke liye, phir login karo.",
-        });
-      }
-    } else {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) {
-        setMessage({ type: "error", text: error.message });
-      } else {
-        router.push("/library");
-        router.refresh();
-      }
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo: `${window.location.origin}/`,
+      },
+    });
+    if (error) {
+      setError(error.message);
+      setLoading(false);
     }
-    setLoading(false);
-  }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setMessage(null);
+    setLoading(true);
+
+    try {
+      if (isLogin) {
+        const { error } = await supabase.auth.signInWithPassword({
+          email,
+          password,
+        });
+        if (error) throw error;
+        router.push("/");
+        router.refresh();
+      } else {
+        // Basic mobile number check
+        const cleanPhone = phone.replace(/\D/g, "");
+        if (cleanPhone.length < 10) {
+          throw new Error("Please enter a valid 10-digit mobile number.");
+        }
+
+        // Referral code se referrer ki ID dhoondo (agar user ne code daala hai)
+        let referredById: string | null = null;
+        if (referralCode.trim()) {
+          const { data: referrer } = await supabase
+            .from("profiles")
+            .select("id")
+            .eq("referral_code", referralCode.trim())
+            .maybeSingle();
+
+          if (referrer?.id) {
+            referredById = referrer.id;
+          }
+        }
+
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: {
+              full_name: name.trim(),
+              phone: cleanPhone,
+              referral_code_used: referralCode.trim() || null,
+            },
+          },
+        });
+        if (error) throw error;
+
+        // Profiles table mein extra fields save karo
+        if (data.user) {
+          await supabase.from("profiles").upsert({
+            id: data.user.id,
+            full_name: name.trim(),
+            phone: cleanPhone,
+            referred_by: referredById,
+          });
+        }
+
+        if (data.session) {
+          router.push("/");
+          router.refresh();
+        } else {
+          setMessage("Account created! Please check your Gmail to verify.");
+        }
+      }
+    } catch (err: any) {
+      setError(err.message || "Something went wrong.");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
-    <div className="mx-auto flex min-h-[75vh] max-w-md items-center px-4 py-12">
-      <div className="w-full rounded-2xl border border-border bg-card p-6 shadow-xl sm:p-8">
-        <div className="flex flex-col items-center text-center">
-          <Logo />
-          <h1 className="mt-5 text-2xl font-bold text-slate-100">
-            {isSignup ? "Create your account" : "Welcome back"}
+    <div className="flex min-h-[calc(100vh-4rem)] items-center justify-center bg-[#060913] px-4 py-10">
+      <div className="w-full max-w-md rounded-2xl border border-slate-800/80 bg-[#0d1322] p-7 shadow-2xl">
+        {/* Logo */}
+        <div className="mb-6 flex items-center justify-center">
+          <img
+            src="/pannay-primary-logo.svg"
+            alt="Pannay.in"
+            className="h-9 w-auto object-contain"
+          />
+        </div>
+
+        {/* Heading */}
+        <div className="mb-6 text-center">
+          <h1 className="text-2xl font-bold text-white">
+            {isLogin ? "Welcome back" : "Create your account"}
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            {isSignup
-              ? "Sign up to buy or sell notes on Pannay.in"
-              : "Login to access My Library & Seller Dashboard"}
+            {isLogin
+              ? "Login to access your notes on Pannay.in"
+              : "Sign up to buy or sell notes on Pannay.in"}
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+        {/* Google Sign-In Button */}
+        <button
+          type="button"
+          onClick={handleGoogleSignIn}
+          disabled={loading}
+          className="flex w-full items-center justify-center gap-3 rounded-xl border border-slate-700 bg-slate-900/70 px-4 py-3 text-sm font-medium text-white transition hover:bg-slate-800 disabled:opacity-60"
+        >
+          <svg className="h-5 w-5" viewBox="0 0 24 24">
+            <path
+              fill="#EA4335"
+              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+            />
+            <path
+              fill="#4285F4"
+              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+            />
+            <path
+              fill="#FBBC05"
+              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+            />
+            <path
+              fill="#34A853"
+              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+            />
+          </svg>
+          Continue with Google
+        </button>
+
+        {/* Divider */}
+        <div className="my-5 flex items-center gap-3">
+          <div className="h-px flex-1 bg-slate-800" />
+          <span className="text-xs uppercase tracking-wider text-slate-500">
+            or
+          </span>
+          <div className="h-px flex-1 bg-slate-800" />
+        </div>
+
+        {/* Form */}
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {!isLogin && (
+            <>
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-slate-300">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Enter your name"
+                  className="w-full rounded-xl border border-slate-700/80 bg-[#060913] px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-slate-300">
+                  Mobile Number
+                </label>
+                <input
+                  type="tel"
+                  required
+                  maxLength={10}
+                  value={phone}
+                  onChange={(e) =>
+                    setPhone(e.target.value.replace(/\D/g, "").slice(0, 10))
+                  }
+                  placeholder="10-digit mobile number"
+                  className="w-full rounded-xl border border-slate-700/80 bg-[#060913] px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400"
+                />
+              </div>
+            </>
+          )}
+
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">Email</label>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">
+              Gmail
+            </label>
             <input
               type="email"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              className="w-full rounded-lg border border-border bg-bg px-3.5 py-2.5 text-sm text-slate-100 outline-none focus:border-accent"
+              placeholder="you@gmail.com"
+              className="w-full rounded-xl border border-slate-700/80 bg-[#060913] px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-slate-300">Password</label>
+            <label className="mb-1.5 block text-sm font-medium text-slate-300">
+              Password
+            </label>
             <input
               type="password"
               required
@@ -77,45 +235,81 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className="w-full rounded-lg border border-border bg-bg px-3.5 py-2.5 text-sm text-slate-100 outline-none focus:border-accent"
+              className="w-full rounded-xl border border-slate-700/80 bg-[#060913] px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400"
             />
           </div>
 
+          {!isLogin && (
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-slate-300">
+                Referral Code{" "}
+                <span className="font-normal text-slate-500">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={referralCode}
+                onChange={(e) => setReferralCode(e.target.value)}
+                placeholder="Enter friend's referral code"
+                className="w-full rounded-xl border border-slate-700/80 bg-[#060913] px-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition focus:border-cyan-400"
+              />
+            </div>
+          )}
+
+          {error && (
+            <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-sm text-red-400">
+              {error}
+            </div>
+          )}
+
           {message && (
-            <div
-              className={`rounded-lg border px-3 py-2 text-xs ${
-                message.type === "error"
-                  ? "border-red-500/40 bg-red-500/10 text-red-300"
-                  : "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-              }`}
-            >
-              {message.text}
+            <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-sm text-emerald-400">
+              {message}
             </div>
           )}
 
           <button
             type="submit"
             disabled={loading}
-            className="w-full rounded-lg bg-accent py-2.5 text-sm font-bold text-bg transition hover:bg-accentDark disabled:opacity-60"
+            className="w-full rounded-xl bg-cyan-400 py-3 text-sm font-semibold text-slate-950 transition hover:bg-cyan-300 disabled:opacity-60"
           >
-            {loading ? "Please wait..." : isSignup ? "Create Account" : "Login"}
+            {loading
+              ? "Please wait..."
+              : isLogin
+                ? "Login"
+                : "Create Account"}
           </button>
         </form>
 
-        <p className="mt-5 text-center text-xs text-slate-400">
-          {isSignup ? "Already have an account?" : "New to Pannay.in?"}{" "}
+        {/* Toggle Login / Signup */}
+        <p className="mt-5 text-center text-sm text-slate-400">
+          {isLogin ? "New to Pannay.in? " : "Already have an account? "}
           <button
             type="button"
             onClick={() => {
-              setIsSignup(!isSignup);
+              setIsLogin(!isLogin);
+              setError(null);
               setMessage(null);
             }}
-            className="font-semibold text-accent hover:underline"
+            className="font-medium text-cyan-400 hover:text-cyan-300"
           >
-            {isSignup ? "Login here" : "Sign up"}
+            {isLogin ? "Create account" : "Login here"}
           </button>
         </p>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-[calc(100vh-4rem)] items-center justify-center bg-[#060913] text-slate-400">
+          Loading...
+        </div>
+      }
+    >
+      <AuthForm />
+    </Suspense>
   );
 }
